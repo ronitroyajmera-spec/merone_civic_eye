@@ -9,7 +9,7 @@ let logs = store.get('ce_logs', []), source = null, scanning = false, busy = fal
 const seen = {};
 
 const map = L.map('map').setView([12.8452, 77.6602], 16);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '© OpenStreetMap © CARTO', maxZoom: 19 }).addTo(map);
+L.tileLayer('https://' + 'tile.openstreetmap' + '.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
 const pins = L.layerGroup().addTo(map);
 
 // Coordinates come only from the photo's EXIF or the device. Never invented.
