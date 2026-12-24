@@ -1,97 +1,66 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>merone CivicEye — Footpath and Accessibility Intelligence</title>
-<link rel="icon" href="data:,">
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>merone CivicEye</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-<header>
-  <div class="brand"><h1>merone</h1><span>CivicEye</span></div>
-  <div class="tabs fleet" aria-label="Views"><button data-tab="patrol" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7"/></svg>Patrol</button><button data-tab="reports" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"/></svg>Reports</button><button data-tab="insights" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V5M16 20v-7M2 20h20"/></svg>Insights</button></div>
-  <nav aria-label="Mode"><button id="mFleet" aria-pressed="true">Fleet</button><button id="mAssist" aria-pressed="false">Assist</button></nav>
-  <div class="foot"><button id="theme">Light theme</button><button id="openSettings">Settings</button></div>
-</header>
+<body data-view="patrol">
+<aside>
+  <h1>merone<small>CivicEye</small></h1>
+  <nav>
+    <button data-v="patrol" class="on"><b>01</b> Patrol</button>
+    <button data-v="map"><b>02</b> Map &amp; Telemetry</button>
+    <button data-v="assist"><b>03</b> Blind Assist</button>
+  </nav>
+  <button id="theme">Light theme</button>
+  <button id="openSet">Settings</button>
+</aside>
 <main>
-  <div class="title fleet"><h2 id="pageTitle">Patrol</h2><p id="pageSub">Live footpath inspection</p></div>
-    
-
-  
-  <div id="banner" class="idle" role="status" hidden>NOT SCANNING</div>
-  <div id="voice" hidden><div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p id="said">Voice guidance ready</p></div>
-  <p id="safety" class="note" hidden>An experimental aid. It can miss hazards, so keep using your cane, guide dog or sighted guide.</p>
-
-  <div class="view split" data-view="patrol">
-    <section class="card scanner">
-      <div class="head"><h2>Live camera</h2><span id="state">Idle</span></div>
-      <div id="vp"><canvas id="view" width="640" height="480" aria-label="Scanner view with detection boxes"></canvas><div class="hud top"><span id="hudModel"></span><span id="hudFps"></span></div><div class="hud bot"><span id="hudConf"></span><span id="hudGps"></span></div></div>
-      <div class="controls">
-        <button id="scan" class="primary">Start scanning</button>
-        <button id="cam">Use camera</button>
-        <label class="btn" tabindex="0">Upload photo<input id="file" type="file" accept="image/*" hidden></label>
+  <h2 id="title">Patrol</h2>
+  <div class="grid">
+    <section id="alert" aria-live="assertive">
+      <p id="alertText">Path clear. Start scanning.</p>
+      <button id="mute">Mute voice</button>
+    </section>
+    <section id="cam">
+      <header><h3>Live camera</h3><span id="state">Idle</span></header>
+      <div class="stage">
+        <video id="video" playsinline muted hidden></video>
+        <img id="photo" alt="Uploaded footpath" hidden>
+        <canvas id="overlay"></canvas>
+        <span id="tag" class="mono"></span>
       </div>
-      <p id="msg" class="note" aria-live="polite"></p>
+      <div class="row">
+        <button id="scan" class="primary">Start scanning</button>
+        <button id="useCam">Use camera</button>
+        <label class="btn">Upload photo<input id="file" type="file" accept="image/*" hidden></label>
+      </div>
+      <p id="status" role="status">Upload a photo or use the camera.</p>
     </section>
-    <section class="card fleet mapcard">
-      <div class="head"><h2>Patrol map</h2><div><button id="fit">All hazards</button><button id="recenter">Recenter</button></div></div>
-      <div id="mapwrap"><div id="map"></div></div>
-      <div class="mapfoot"><span><b id="mDist">0.00</b> km</span><span><b id="mDef">0</b> logged</span><span><b id="mCrit">0</b> critical</span>
-        <span class="legend"><i style="--c:#ffd21f"></i>Minor<i style="--c:#ff8a1f"></i>Moderate<i style="--c:#ff304f"></i>Severe</span></div>
+    <section id="mapCard">
+      <header><h3>Patrol map</h3><span class="mono"><span id="count">0</span> logged · <span id="crit">0</span> critical</span></header>
+      <div id="map"></div>
     </section>
-    <section class="card fleet latest"><h2>Latest detections</h2><ul id="recent"></ul></section>
-  </div>
-
-  <section class="view card fleet" data-view="reports" hidden>
-    <div class="bar"><h2>Complaint log</h2>
-      <div class="controls"><button id="sample">Load sample patrol</button><button id="clear">Clear logs</button><button id="csv">Generate municipal report (CSV)</button><button id="dispatch" class="primary">Dispatch to civic portal</button></div>
-    </div>
-    <div class="scroll"><table>
-      <thead><tr><th>Snapshot</th><th>Hazard</th><th>Severity</th><th>GPS</th><th>Time</th><th>Ward status</th><th>Source</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table></div>
-  </section>
-
-  <div class="view fleet" data-view="insights" hidden>
-    <div class="stats fleet">
-      <div class="card"><span>Distance patrolled (km)</span><b id="sDist">0.00</b></div>
-      <div class="card"><span>Defects logged</span><b id="sDef">0</b></div>
-      <div class="card"><span>Critical hazards</span><b id="sCrit">0</b></div>
-      <div class="card" title="Estimate: walking survey at 2 km/h plus 5 minutes per defect"><span>Inspection hours saved (est.)</span><b id="sHrs">0.0</b></div>
-    </div>
-  <p id="pageNote" class="note fleet"></p>
-    <section class="card"><h2>Defect breakdown</h2><div class="chart"><canvas id="chart"></canvas></div></section>
+    <section id="feedCard">
+      <header><h3>Latest detections</h3><span><button id="csv">Export CSV</button> <button id="clear">Clear</button></span></header>
+      <ul id="feed"></ul>
+    </section>
   </div>
 </main>
-
-<dialog id="settings">
-  <form method="dialog">
-    <h2>Detection settings</h2>
-    <label class="check"><input type="checkbox" id="demo"> Demo simulation mode (detections are made up)</label>
-    <label>Roboflow model ID<input id="model" autocomplete="off"></label>
-    <label>Version<input id="version" inputmode="numeric"></label>
-    <label>Publishable API key<input id="key" type="password" autocomplete="off"></label>
-    <label>CARTO basemap key (optional)<input id="carto" autocomplete="off"></label>
-    <p class="note">Saved only in this browser. Never enter your private key.</p>
-    <div class="controls"><button value="save" class="primary">Save settings</button><button value="cancel">Cancel</button></div>
-  </form>
+<dialog id="set">
+  <h3>Settings</h3>
+  <label class="check"><input type="checkbox" id="demo"> Demo simulation mode (fake detections)</label>
+  <label>Model ID (workspace/model-slug)<input id="model" placeholder="indian-potholes-a5ywf-2-rfdetr-small-t1"></label>
+  <label>Version<input id="version"></label>
+  <label>API key<input id="key" type="password" autocomplete="off"></label>
+  <label>Confidence threshold: <span id="confOut"></span>%<input id="conf" type="range" min="10" max="90"></label>
+  <button id="save" class="primary">Save</button>
 </dialog>
-<dialog id="confirm">
-  <form method="dialog">
-    <h2>Dispatch to civic portal</h2>
-    <p id="confirmText"></p>
-    <div class="controls"><button value="ok" class="primary">Mark as dispatched</button><button value="cancel">Cancel</button></div>
-  </form>
-</dialog>
-
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
