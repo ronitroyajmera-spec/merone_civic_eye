@@ -131,8 +131,19 @@ async function infer() {
   const shot = document.createElement('canvas');
   shot.width = w; shot.height = h;
   shot.getContext('2d').drawImage(img, 0, 0);
-  const url = `https://serverless.roboflow.com/${encodeURIComponent(cfg.model)}/${encodeURIComponent(cfg.version)}?api_key=${encodeURIComponent(cfg.key)}`;
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: shot.toDataURL('image/jpeg', .8).split(',')[1], signal: AbortSignal.timeout(8000) });
+  // Paste inside your existing async infer(), replacing the direct Roboflow fetch() call.
+// If your code names the response something other than `response`, keep your name.
+const res = await fetch('/api/infer', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    model: cfg.model,
+    version: cfg.version,
+    api_key: cfg.key,
+    image: shot.toDataURL('image/jpeg', 0.8).split(',')[1]
+  })
+});
+
   if (!res.ok) throw new Error(`Roboflow returned ${res.status}. Check model ID, version and key.`);
   return (await res.json()).predictions || [];
 }
