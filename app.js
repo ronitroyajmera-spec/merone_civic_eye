@@ -5,13 +5,35 @@ const store = {
 };
 const cfg = Object.assign({ model: 'merone-eye/indian-potholes-a5ywf-2-rfdetr-small-t1', version: '2', key: '', conf: 30 }, store.get('ce_cfg', {}));
 if (cfg.demo === undefined) cfg.demo = !cfg.key;
-let logs = store.get('ce_logs', []), source = null, scanning = false, busy = false, muted = false, lastSpoke = 0, gps = null, timer;
+let logs = store.get('ce_logs', []), source = null, scanning = false, busy = false, muted = false, lastSpoke = 0, timer, seq = 0, photoGps = null, lastPoint = null;
 const seen = {};
 
 const map = L.map('map').setView([12.8452, 77.6602], 16);
-L.tileLayer('https://' + 'tile.openstreetmap' + '.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '© OpenStreetMap © CARTO', maxZoom: 19 }).addTo(map);
 const pins = L.layerGroup().addTo(map);
-navigator.geolocation?.watchPosition(p => gps = [p.coords.latitude, p.coords.longitude], () => {}, { enableHighAccuracy: true });
+
+// Coordinates come only from the photo's EXIF or the device. Never invented.
+const point = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+const liveGps = () => new Promise(done => {
+  const none = () => done({ at: null, status: 'GPS unavailable' });
+  if (!navigator.geolocation) return none();
+  navigator.geolocation.getCurrentPosition(
+    p => done({ at: point(p.coords.latitude, p.coords.longitude), status: 'Live GPS' }),
+    none, { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 });
+});
+async function exifGps(file) {
+  try {
+    const g = await exifr.gps(file);
+    const at = g && point(g.latitude, g.longitude);
+    if (at) return { at, status: 'Photo EXIF GPS' };
+  } catch (e) { console.warn('EXIF read failed:', e.message); }
+  return { at: null, status: 'No GPS metadata' };
+}
+// Entries saved by the old version may hold made-up or wrong coordinates
+logs.forEach(l => { if (!l.locationStatus) { l.lat = l.lng = null; l.locationStatus = 'Location unverified (old entry)'; } });
+store.set('ce_logs', logs);
+const name = l => l.cls || l.class || l.label || l.type || 'hazard';
+const banner = t => { $('banner').textContent = t; $('banner').hidden = !t; };
 
 const color = s => s >= 8 ? '#ff4d5e' : s >= 5 ? '#ff9a2e' : '#ffd60a';
 const esc = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
@@ -19,10 +41,10 @@ const status = t => $('status').textContent = t;
 
 function render() {
   pins.clearLayers();
-  logs.forEach(l => L.circleMarker([l.lat, l.lng], { radius: 9, color: color(l.sev), fillOpacity: .8 })
-    .bindPopup(`${esc(l.cls)} · ${l.sev}/10`).addTo(pins));
+  logs.filter(l => !l.demo && point(l.lat, l.lng)).forEach(l => L.circleMarker([l.lat, l.lng], { radius: 9, color: color(l.sev), fillOpacity: .8 })
+    .bindPopup(`${esc(name(l))} · ${l.sev}/10`).addTo(pins));
   $('feed').innerHTML = logs.slice().reverse().slice(0, 20).map(l =>
-    `<li><img src="${l.thumb}" alt=""><span>${esc(l.cls)} · ${l.conf}%${l.demo ? ' (demo)' : ''}<br><small>${new Date(l.time).toLocaleString()} · ${l.fix ? 'GPS' : 'approx. location'}</small></span><b style="background:${color(l.sev)}">${l.sev}/10</b></li>`).join('') || '<li>No detections yet.</li>';
+    `<li><img src="${l.thumb}" alt=""><span>${esc(name(l))} · ${l.conf}%${l.demo ? ' (demo)' : ''}<br><small>${new Date(l.time).toLocaleString()} · ${esc(l.locationStatus)}</small></span><b style="background:${color(l.sev)}">${l.sev}/10</b></li>`).join('') || '<li>No detections yet.</li>';
   $('count').textContent = logs.length;
   $('crit').textContent = logs.filter(l => l.sev >= 8).length;
 }
@@ -47,7 +69,9 @@ async function infer() {
   if (!shot) return status('Upload a photo or start the camera first.');
   if (!cfg.demo && !cfg.key) return status('Add your API key in Settings.');
   busy = true; $('state').textContent = 'Analysing';
-  const from = source;
+  const job = seq;
+  // Read the position when the frame is taken, not after analysis
+  const where = source === 'video' ? liveGps() : photoGps;
   try {
     let data;
     if (cfg.demo) {
@@ -63,17 +87,20 @@ async function infer() {
         throw new Error(data.error || 'Request failed: ' + r.status);
       }
     }
-    if (from === source) show(shot, data.predictions || []);
+    const loc = await where;
+    if (job === seq) show(shot, data.predictions || [], loc);
   } catch (err) {
     status(err.message);
     stop();
   } finally {
     busy = false; $('state').textContent = scanning ? 'Scanning' : 'Idle';
+    if (job !== seq && source === 'photo') infer(); // a newer photo arrived meanwhile
   }
 }
 
-function show(shot, all) {
+function show(shot, all, loc) {
   const found = all.filter(p => p.confidence * 100 >= cfg.conf);
+  found.forEach(p => p.class = p.class || p.label || p.type || 'hazard');
   const c = $('overlay'), g = c.getContext('2d'), W = c.width = shot.width, H = c.height = shot.height;
   g.lineWidth = Math.max(2, W / 250);
   g.font = `${Math.max(14, W / 40)}px monospace`;
@@ -98,15 +125,22 @@ function show(shot, all) {
   const thumb = document.createElement('canvas');
   thumb.width = 96; thumb.height = 72;
   thumb.getContext('2d').drawImage(shot, 0, 0, 96, 72);
+  let added = 0;
   found.forEach(p => {
     if (source === 'video' && Date.now() - (seen[p.class] || 0) < 8000) return;
-    seen[p.class] = Date.now();
-    const at = gps || [12.8452 + (Math.random() - .5) * .004, 77.6602 + (Math.random() - .5) * .004];
-    logs.push({ time: Date.now(), cls: p.class, conf: Math.round(p.confidence * 100), sev: severity(p, W, H), lat: at[0], lng: at[1], fix: !!gps, demo: cfg.demo, thumb: thumb.toDataURL('image/jpeg', .6) });
+    if (source === 'video') seen[p.class] = Date.now();
+    added++;
+    logs.push({ time: Date.now(), cls: p.class, conf: Math.round(p.confidence * 100), sev: severity(p, W, H), lat: loc.at?.[0] ?? null, lng: loc.at?.[1] ?? null, locationStatus: loc.status, demo: cfg.demo, thumb: thumb.toDataURL('image/jpeg', .6) });
   });
   logs = logs.slice(-100);
   store.set('ce_logs', logs);
   render();
+  if (!added) return;
+  if (cfg.demo) return banner('Demo detection: logged to catalogue, omitted from map');
+  if (!loc.at) return banner(`Logged to catalogue (${loc.status === 'No GPS metadata' ? 'no GPS metadata' : loc.status} — omitted from map)`);
+  banner('');
+  lastPoint = loc.at;
+  map.setView(lastPoint, 17);
 }
 
 function speak(t) {
@@ -122,6 +156,8 @@ function stop() {
 }
 function reset(kind) {
   stop();
+  seq++;
+  banner('');
   $('video').srcObject?.getTracks().forEach(t => t.stop());
   $('video').srcObject = null;
   source = kind;
@@ -134,6 +170,7 @@ $('useCam').onclick = async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
     reset('video');
+    liveGps(); // ask for location permission now
     $('video').srcObject = stream;
     await $('video').play();
     status('Camera ready. Press Start scanning.');
@@ -143,6 +180,7 @@ $('file').onchange = e => {
   const f = e.target.files[0];
   if (!f) return;
   reset('photo');
+  photoGps = exifGps(f);
   $('photo').onload = infer;
   $('photo').onerror = () => status('That image format could not be opened. Try JPG or PNG.');
   $('photo').src = URL.createObjectURL(f);
@@ -159,7 +197,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.body.dataset.view = b.dataset.v;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   $('title').textContent = b.textContent.slice(3);
-  setTimeout(() => map.invalidateSize(), 50);
+  setTimeout(() => { map.invalidateSize(); if (lastPoint) map.setView(lastPoint, 17); }, 50);
 });
 const theme = light => {
   document.documentElement.classList.toggle('light', light);
@@ -191,9 +229,9 @@ $('save').onclick = () => {
 };
 
 $('csv').onclick = () => {
-  const cell = v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const rows = [['time', 'class', 'confidence', 'severity', 'lat', 'lng', 'gps_fix', 'demo'],
-    ...logs.map(l => [new Date(l.time).toISOString(), l.cls, l.conf, l.sev, l.lat, l.lng, l.fix, l.demo])];
+  const cell = v => `"${(typeof v === 'string' ? v.replace(/^[=+\-@]/, "'$&") : String(v ?? '')).replace(/"/g, '""')}"`;
+  const rows = [['time', 'class', 'confidence', 'severity', 'lat', 'lng', 'location_status', 'demo'],
+    ...logs.map(l => [new Date(l.time).toISOString(), name(l), l.conf, l.sev, l.lat, l.lng, l.locationStatus, l.demo])];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
   a.download = 'civiceye-detections.csv';
