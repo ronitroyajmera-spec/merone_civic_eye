@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     }
 
     const url = 'https://' + 'serverless' + '.roboflow.com/' +
-      encodeURIComponent(model) + '/' + encodeURIComponent(version) +
+      model + '/' + encodeURIComponent(version) +
       '?api_key=' + encodeURIComponent(api_key);
 
     const upstream = await fetch(url, {
